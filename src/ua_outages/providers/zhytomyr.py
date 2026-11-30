@@ -14,6 +14,13 @@ The same page finds the group of an address with GET parameters: ``?rem_id=`` fi
 settlements select, ``&naspunkt_id=`` the streets, and ``&vulica_id=…&all=1`` lists every row
 for the street: settlement, street, houses ("49, 55, 53"), queue, subqueue and a note
 ("побутові споживачі" or "непобутові (юридичні) споживачі").
+
+Since 28.11.2026 at the latest the site answers automated clients (this library's User-Agent,
+EnergyParser's) with a frozen copy of the page: every day the same announcement «На <today>р. по
+команді НЕК … буде застосовано», the same table and a disabled settlements select; the GET
+parameters are ignored, and only the dates and «Дата оновлення інформації» follow the clock.
+Browsers get the real page. Pretending to be one is not for us; ``parse`` recognises the copy by
+its table (``FROZEN``) and raises ``SourceBlocked`` instead of returning that plan for today.
 """
 
 from __future__ import annotations
@@ -28,7 +35,7 @@ from ..http import Fetcher
 from ..models import EMERGENCY, KYIV, DaySchedule, Outage, Slot, outages_from_slots
 from ._address import MAX_ENTRIES, clean_label, numeric_id, pick, require_id
 from ._html import Node, parse_html
-from .base import AddressLookup, Choice, Kind, NotApplied, Provider, Resolution, Step, fail
+from .base import AddressLookup, Choice, Kind, NotApplied, Provider, Resolution, SourceBlocked, Step, fail
 
 URL = "https://www.ztoe.com.ua/unhooking-search.php"
 COLORS = {"#ffffff": Slot.ON, "#ff3333": Slot.OFF}
@@ -39,6 +46,22 @@ _BACKGROUND_RE = re.compile(r"background:\s{0,3}(#[0-9a-fA-F]{6})")
 _NOT_APPLIED_RE = re.compile(r"Графіки\s{1,3}погодинних\s{1,3}відключень[^.]{0,80}?не\s{1,3}діють", re.IGNORECASE)
 _EMERGENCY_RE = re.compile(r"аварійн", re.IGNORECASE)
 GROUPS = tuple(f"{q}.{s}" for q in range(1, 7) for s in (1, 2))
+#: The table of the frozen copy automated clients get (seen on 29.11 and 30.11.2026, and for 1.1
+#: on 28.11), half-hour by half-hour ("x" without power), whatever date its header shows.
+FROZEN = {
+    "1.1": "........................xxxxxxxx........xxxxxxxx",
+    "1.2": "........................xxxxxxxx........xxxx....",
+    "2.1": "............xxxx................xxxxxxxx........",
+    "2.2": "............xxxx................xxxxxxxx........",
+    "3.1": "........................xxxxxxxx............xxxx",
+    "3.2": "............xxxx........xxxxxxxx............xxxx",
+    "4.1": "................xxxxxxxx........xxxxxxxx........",
+    "4.2": "................xxxxxxxx........xxxxxxxx........",
+    "5.1": "................xxxxxxxx........xxxxxxxx........",
+    "5.2": "................xxxxxxxx........xxxxxxxx........",
+    "6.1": "........................xxxxxxxx........xxxx....",
+    "6.2": "........................xxxxxxxx........xxxx....",
+}
 
 
 def _not_applied(root: Node) -> bool:
@@ -62,6 +85,7 @@ def parse(page: str, today: date | None = None) -> dict[date, DaySchedule]:
             pass
 
     days: dict[date, tuple[dict[str, tuple[Outage, ...]], dict[str, str]]] = {}
+    grids: dict[date, dict[str, str]] = defaultdict(dict)  # compared with FROZEN
     for table in root.find_all("table"):
         day: date | None = None
         # Layout tables contain the schedule table; process each row only in its own table.
@@ -106,6 +130,9 @@ def parse(page: str, today: date | None = None) -> dict[date, DaySchedule]:
                 unknown[label] = "Нерозпізнаний графік"
             else:
                 groups[label] = outages_from_slots(day, states)  # type: ignore[arg-type]
+                grids[day][label] = "".join("x" if state is Slot.OFF else "." for state in states)
+    if any(grid == FROZEN for grid in grids.values()):
+        raise SourceBlocked("Zhytomyr: the site gave automated clients its frozen copy, not the schedule")
     if not days:
         if _not_applied(root):
             if today is not None and _EMERGENCY_RE.search(root.text(5000)):
