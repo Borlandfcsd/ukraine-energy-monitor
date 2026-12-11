@@ -156,16 +156,17 @@ async def test_removing_the_last_entry_removes_its_issues(kyiv_hass, freezer, mo
 
 
 async def test_an_operator_without_sources_says_why(kyiv_hass) -> None:
-    """Vinnytsia lost its only source (11.2026): an entry made before says why, not a traceback."""
+    """An operator that loses its sources (Vinnytsia did in 11.2026, until an unofficial channel
+    took over in 12.2026): an entry made before says why, not a traceback."""
     entry = MockConfigEntry(
         domain=DOMAIN,
-        title="Вінниця, вул. Соборна, 1 · черга 1.1",
-        data={CONF_OPERATOR: "vinnytsia-oe", CONF_GROUP: "1.1", CONF_ADDRESS: "1/2/3", CONF_ADDRESS_LABEL: "Вінниця, вул. Соборна, 1"},
-        unique_id="vinnytsia-oe:1/2/3",
+        title="Херсон, вул. Соборна, 1 · черга 1.1",
+        data={CONF_OPERATOR: "kherson-oe", CONF_GROUP: "1.1", CONF_ADDRESS: "1/2/3", CONF_ADDRESS_LABEL: "Херсон, вул. Соборна, 1"},
+        unique_id="kherson-oe:1/2/3",
     )
     entry.add_to_hass(kyiv_hass)
     assert not await kyiv_hass.config_entries.async_setup(entry.entry_id)
-    assert entry.state is ConfigEntryState.SETUP_ERROR and "disconnection.voe.com.ua" in entry.reason
+    assert entry.state is ConfigEntryState.SETUP_ERROR and "особистому кабінеті" in entry.reason
 
 
 async def test_card_data(kyiv_hass, freezer, mock_fetch, config_entry, hass_ws_client) -> None:

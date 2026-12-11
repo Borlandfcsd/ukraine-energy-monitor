@@ -23,6 +23,9 @@ from .providers.poltava import Poltava, PoltavaLookup
 from .providers.prykarpattia import Prykarpattia
 from .providers.rivne import Rivne
 from .providers.sumy_news import SumyNews
+from .providers.svitlo_network import VINNYTSIA as VINNYTSIA_NETWORK
+from .providers.svitlo_network import ZHYTOMYR as ZHYTOMYR_NETWORK
+from .providers.svitlo_network import SvitloNetwork
 from .providers.ternopil import Ternopil, TernopilLookup
 from .providers.volyn import Volyn
 from .providers.yasno import Yasno, YasnoLookup
@@ -103,10 +106,13 @@ OPERATORS: tuple[Operator, ...] = (
     ),
     Operator(
         # Since 28.10.2026 /disconnection/detailed (providers/vinnytsia.py, kept in case it comes
-        # back) redirects here, behind a Cloudflare challenge: not for us to get around.
+        # back) redirects here, behind a Cloudflare challenge: not for us to get around. An
+        # unofficial Telegram channel reposts the schedule.
         "vinnytsia-oe", "Вінницяобленерго", "vinnytska", "https://disconnection.voe.com.ua/",
+        sources=(SvitloNetwork(VINNYTSIA_NETWORK),),
         note="Вінницяобленерго показує графік лише на своєму сайті disconnection.voe.com.ua, закритому від "
-        "автоматичних запитів, тож бот не може його отримати. Перевірити свою чергу можна на сайті оператора.",
+        "автоматичних запитів. Бот бере графік з неофіційного Telegram-каналу, який його переказує: у разі "
+        "сумнівів перевірте свою чергу на сайті оператора.",
     ),
     Operator(
         "volyn-oe", "Волиньобленерго", "volynska",
@@ -134,8 +140,12 @@ OPERATORS: tuple[Operator, ...] = (
     ),
     Operator(
         "zhytomyr-oe", "Житомиробленерго", "zhytomyrska", "https://www.ztoe.com.ua/unhooking-search.php",
-        sources=(Zhytomyr(),),
+        # The site gives automated clients a frozen copy (SourceBlocked): an unofficial Telegram
+        # channel that reposts the schedule is the fallback.
+        sources=(Zhytomyr(), SvitloNetwork(ZHYTOMYR_NETWORK)),
         lookup=ZhytomyrLookup(),
+        note="Коли сайт Житомиробленерго недоступний для бота, графік береться з неофіційного "
+        "Telegram-каналу, який його переказує.",
     ),
     Operator(
         "zakarpattia-oe", "Закарпаттяобленерго", "zakarpatska",
