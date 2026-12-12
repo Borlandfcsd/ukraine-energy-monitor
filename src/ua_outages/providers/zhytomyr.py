@@ -157,6 +157,86 @@ class Zhytomyr(Provider):
         return await asyncio.to_thread(parse, resp.text("cp1251"), now.astimezone(KYIV).date())
 
 
+# The open API (https://www.ztoe.com.ua/gpv/api/)
+
+API_URL = "https://www.ztoe.com.ua/gpv/api/api-schedule.php"
+API_COLORS = {"white": Slot.ON, "red": Slot.OFF}
+#: "00:00-00:30" … "23:30-24:00": the spans of a day, in order.
+SPANS = tuple(f"{n // 2:02d}:{n % 2 * 30:02d}-{(n + 1) // 2:02d}:{(n + 1) % 2 * 30:02d}" for n in range(48))
+MAX_API_DAYS = 5
+
+
+def parse_api(group: str, payload: object) -> dict[date, list[Slot] | None]:
+    """One subqueue's answer: its half-hours per day, None for a day it cannot read.
+
+    ``[{"cherga": "1", "pidcherga": "1", "date": "12.12.2026", "span": "06:00-06:30",
+    "color": "red"}, …]``: 48 spans a day in order, "white" with power and "red" without.
+    """
+    if not isinstance(payload, list) or not payload or len(payload) > 48 * MAX_API_DAYS:
+        fail(f"Zhytomyr API: no list of spans for {group}")
+    queue, subqueue = group.split(".")
+    rows: dict[date, list[object]] = defaultdict(list)
+    for row in payload:
+        if not isinstance(row, dict) or (row.get("cherga"), row.get("pidcherga")) != (queue, subqueue):
+            fail(f"Zhytomyr API: a span of another subqueue in the answer for {group}")
+        stamp = row.get("date")
+        if not isinstance(stamp, str) or not (m := _DATE_RE.fullmatch(stamp)):
+            fail(f"Zhytomyr API: invalid date {stamp!r}")
+        try:
+            day = date(int(m[3]), int(m[2]), int(m[1]))
+        except ValueError:
+            fail(f"Zhytomyr API: invalid date {stamp!r}")
+        rows[day].append(row)
+    days: dict[date, list[Slot] | None] = {}
+    for day, spans in sorted(rows.items()):
+        states = [API_COLORS.get(row.get("color")) for row in spans]  # type: ignore[union-attr]
+        ordered = [row.get("span") for row in spans] == list(SPANS)  # type: ignore[union-attr]
+        days[day] = states if ordered and None not in states else None  # type: ignore[assignment]
+    return days
+
+
+class ZhytomyrApi(Provider):
+    """The operator's open API: one request per subqueue, the days it has (no time of change).
+
+    It answered honest clients again on 12.12.2026, matching the network channel for every
+    subqueue, while the page was still the frozen copy; on 29.11.2026 it answered with nothing.
+    Any subqueue it does not answer for is an error, so the next source takes over.
+    """
+
+    hosts = frozenset({"www.ztoe.com.ua"})
+    min_interval = 300
+    kind = Kind.API
+    page = "https://www.ztoe.com.ua/gpv/api/"
+
+    async def fetch(self, http: Fetcher, now: datetime) -> dict[date, DaySchedule]:
+        answers = {}
+        for group in GROUPS:
+            queue, subqueue = group.split(".")
+            resp = await http.get(API_URL, params={"cherga_id": queue, "pidcherga_id": subqueue})
+            answers[group] = resp.json()
+        return await asyncio.to_thread(parse_api_answers, answers)
+
+
+def parse_api_answers(answers: dict[str, object]) -> dict[date, DaySchedule]:
+    """Every subqueue's answer (``parse_api``) as day schedules; a day some subqueue lacks has it unknown."""
+    per_group = {group: parse_api(group, answers.get(group)) for group in GROUPS}
+    schedules = {}
+    for day in sorted({day for days in per_group.values() for day in days}):
+        groups: dict[str, tuple[Outage, ...]] = {}
+        unknown: dict[str, str] = {}
+        grid: dict[str, str] = {}
+        for group, days in per_group.items():
+            if (states := days.get(day)) is None:
+                unknown[group] = "Нерозпізнаний графік"
+            else:
+                groups[group] = outages_from_slots(day, states)
+                grid[group] = "".join("x" if state is Slot.OFF else "." for state in states)
+        if grid == FROZEN:
+            raise SourceBlocked("Zhytomyr API: the frozen copy's table, not the schedule")
+        schedules[day] = DaySchedule(day, None, groups, unknown)
+    return schedules
+
+
 _SELECTS = ("rem_id", "naspunkt_id", "vulica_id")
 HOUSEHOLD = "побутові"
 

@@ -31,7 +31,7 @@ from .providers.volyn import Volyn
 from .providers.yasno import Yasno, YasnoLookup
 from .providers.zakarpattia import Zakarpattia
 from .providers.zaporizhzhia import Zaporizhzhia
-from .providers.zhytomyr import Zhytomyr, ZhytomyrLookup
+from .providers.zhytomyr import Zhytomyr, ZhytomyrApi, ZhytomyrLookup
 
 #: 6 queues × 2 subqueues, the layout almost every operator uses.
 STANDARD_GROUPS: tuple[str, ...] = tuple(f"{q}.{s}" for q in range(1, 7) for s in (1, 2))
@@ -140,11 +140,11 @@ OPERATORS: tuple[Operator, ...] = (
     ),
     Operator(
         "zhytomyr-oe", "Житомиробленерго", "zhytomyrska", "https://www.ztoe.com.ua/unhooking-search.php",
-        # The site gives automated clients a frozen copy (SourceBlocked): an unofficial Telegram
-        # channel that reposts the schedule is the fallback.
-        sources=(Zhytomyr(), SvitloNetwork(ZHYTOMYR_NETWORK)),
+        # The open API first: the page gives automated clients a frozen copy (SourceBlocked).
+        # An unofficial Telegram channel that reposts the schedule is the last fallback.
+        sources=(ZhytomyrApi(), Zhytomyr(), SvitloNetwork(ZHYTOMYR_NETWORK)),
         lookup=ZhytomyrLookup(),
-        note="Коли сайт Житомиробленерго недоступний для бота, графік береться з неофіційного "
+        note="Коли сайт і API Житомиробленерго недоступні для бота, графік береться з неофіційного "
         "Telegram-каналу, який його переказує.",
     ),
     Operator(
