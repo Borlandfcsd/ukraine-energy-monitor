@@ -31,9 +31,10 @@ def test_zhytomyr_days_are_the_evening_post_with_the_updates_after_it():
     assert spans(tomorrow, "4.2") == [("00:00", "03:30", False), ("08:00", "10:00", False), ("14:00", "18:00", False), ("22:00", "24:00", False)]
     today = schedules[DEC_11]
     assert today.updated_at.replace(second=0) == kyiv(DEC_11, 22, 0)
-    # «Оновлено … на завтра» (23:54) added 00:00–03:30, «на сьогодні» at 00:52 took it back;
-    # at 21:14 nothing was left: 22:00–24:00 is gone, what had ended stays.
-    assert spans(today, "2.1") == [("06:00", "08:00", False), ("10:00", "13:00", False), ("15:00", "18:00", False)]
+    # «Оновлено … на завтра» (23:54) added 00:00–03:30, «на сьогодні» at 00:52 took back the
+    # rest of it (what had begun stays, to 00:30); at 21:14 nothing was left: 22:00–24:00 is
+    # gone, what had ended stays.
+    assert spans(today, "2.1") == [("00:00", "00:30", False), ("06:00", "08:00", False), ("10:00", "13:00", False), ("15:00", "18:00", False)]
     # Two changes of 4.1 in the afternoon: 13:00–17:00 became 13:00–15:00, 16:00–17:00, then
     # 16:00–17:00 went; the morning stays as it was.
     assert spans(today, "4.1") == [("00:00", "03:30", False), ("06:00", "10:00", False), ("13:00", "15:00", False), ("20:00", "22:00", False)]
@@ -48,8 +49,9 @@ def test_vinnytsia():
     assert list(schedules) == [DEC_11, DEC_12]
     assert all(not s.unknown for s in schedules.values())
     assert spans(schedules[DEC_12], "6.1") == [("10:00", "12:00", False), ("14:00", "18:00", False), ("22:00", "24:00", False)]
-    # Changed at 21:14 to «відключень не заплановано»: 20:00–22:00 is gone, the day before it stays.
-    assert spans(schedules[DEC_11], "4.2") == [("08:00", "10:00", False), ("14:00", "16:00", False)]
+    # Changed at 21:14 to «відключень не заплановано» during 18:00–22:00: it ended by 21:00 at the
+    # latest, so 18:00–21:00 stays with the day before it.
+    assert spans(schedules[DEC_11], "4.2") == [("08:00", "10:00", False), ("14:00", "16:00", False), ("18:00", "21:00", False)]
 
 
 def test_ternopil_possible_outages_come_from_the_latest_post():
@@ -61,9 +63,9 @@ def test_ternopil_possible_outages_come_from_the_latest_post():
     assert spans(schedules[DEC_12], "4.1") == [("06:00", "08:00", False), ("14:00", "17:00", False)]
     today = schedules[DEC_11]
     assert spans(today, "1.1") == [("14:30", "15:00", True), ("15:30", "16:00", True), ("16:00", "18:00", False), ("18:00", "18:30", True)]
-    # «Відключень більше не заплановано.» at 18:54, then «можливо 19:00–19:30» at 19:00.
-    assert spans(today, "3.2")[-1] == ("19:00", "19:30", True)
-    assert not [o for o in today.outages("3.2") if not o.possible]
+    # «Відключень більше не заплановано.» at 18:54 during 18:00–20:00, then «можливо 19:00–19:30»
+    # at 19:00: what had begun stays, to 18:30.
+    assert spans(today, "3.2") == [("17:30", "18:00", True), ("18:00", "18:30", False), ("19:00", "19:30", True)]
 
 
 def test_posts_without_group_lines_are_unknown_not_power_all_day():
@@ -145,6 +147,23 @@ def test_an_update_shows_only_what_is_left():
     s = _fold((1, EVENING, evening), (2, posted, _update("1.1", *left)))[DEC_12]
     assert spans(s, "1.1") == [("06:00", "08:00", False), ("10:00", "12:00", False)]
     assert spans(s, "1.2") == [("06:00", "08:00", False)] and not s.unknown
+
+
+def test_what_had_begun_when_an_update_came_stays():
+    """12.12.2026: 4.2's 00:00–03:30 changed at 01:16 to the outages after it; the operator's API
+    showed 00:00–01:00. The rest of an outage under way is the update's, its start is not."""
+    evening = _full(**{"4.2": "00:00–03:30; 08:00–10:00", "5.1": "00:00–03:30"})
+    rest = [f"🔺{g}. 10:00–12:00" for g in STANDARD_GROUPS if g not in ("4.2", "5.1")]
+    posted = "2026-12-11T23:16:00+00:00"  # 01:16 Kyiv
+    s = _fold((1, EVENING, evening), (2, posted, _update("4.2", "🔺4.2. 08:00–10:00", "🔺5.1. 00:00–03:30", *rest)))[DEC_12]
+    assert spans(s, "4.2") == [("00:00", "01:00", False), ("08:00", "10:00", False)]
+    assert spans(s, "5.1") == [("00:00", "03:30", False)] and not s.unknown
+    # Posted on the half-hour: nothing of the half-hour that starts then had begun.
+    s = _fold((1, EVENING, evening), (2, "2026-12-11T23:00:00+00:00", _update("4.2", "🔺4.2. 08:00–10:00", "🔺5.1. 00:00–03:30", *rest)))[DEC_12]
+    assert spans(s, "4.2") == [("00:00", "01:00", False), ("08:00", "10:00", False)]
+    # An update that names the outage under way keeps it whole.
+    s = _fold((1, EVENING, evening), (2, posted, _update("4.2", "🔺4.2. 00:00–02:00; 08:00–10:00", "🔺5.1. 00:00–03:30", *rest)))[DEC_12]
+    assert spans(s, "4.2") == [("00:00", "02:00", False), ("08:00", "10:00", False)]
 
 
 def test_a_day_without_its_evening_post_is_not_published():

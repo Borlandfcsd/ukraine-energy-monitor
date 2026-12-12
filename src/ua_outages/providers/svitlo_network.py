@@ -27,6 +27,10 @@ ones before them. Two kinds of posts, every group on its own line::
   time of the post stay, the rest are the update's. Every other group must agree with it on
   definite outages for the rest of the day (one that does not is unknown: a post was missed,
   edited or deleted).
+- An outage under way when an update is posted has begun: what the update says of the rest
+  of it does not undo that. It keeps the time up to the half-hour the post falls in (posts
+  come minutes after a change, and schedules change by the half-hour): on 12.12.2026 a post at
+  01:16 dropped the rest of 4.2's 00:00–03:30, and the operator's API showed 00:00–01:00.
 - «можливо 21:00–21:30» is a possible outage (Ternopil). Possible outages come and go in every
   group without being named a change: for the rest of the day they are the latest post's.
 - Anything outside the template (a line, a time, a group missing from the «на завтра» post or
@@ -223,6 +227,14 @@ def parse_channel(markup: str, city: City) -> Page:
     return Page(posts, oldest)
 
 
+def _begun(outages: tuple[Outage, ...], moment: datetime) -> list[Outage]:
+    """What had happened of ``outages`` by ``moment``: the ones that ended, and the part of one
+    under way up to the half-hour ``moment`` falls in."""
+    local = moment.astimezone(KYIV)
+    cut = local.replace(minute=local.minute // 30 * 30, second=0, microsecond=0)
+    return [o if o.end <= moment else Outage(o.start, cut, o.possible) for o in outages if o.start < cut]
+
+
 def _definite_after(outages: tuple[Outage, ...], moment: datetime) -> tuple[Outage, ...]:
     """What is left of the definite ``outages`` from ``moment`` on."""
     return merge_outages(Outage(max(o.start, moment), o.end) for o in outages if o.end > moment and not o.possible)
@@ -266,7 +278,7 @@ def fold(day: date, posts: list[Post]) -> DaySchedule | None:
                     continue
             else:
                 continue
-            groups[group] = merge_outages([*(o for o in groups[group] if o.end <= moment), *left])
+            groups[group] = merge_outages([*_begun(groups[group], moment), *left])
     return DaySchedule(day, posts[-1].published, groups, unknown)
 
 
